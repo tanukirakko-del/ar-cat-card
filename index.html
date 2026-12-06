@@ -25,6 +25,8 @@
   #domvid { position:fixed; left:50%; top:44%; transform:translate(-50%,-50%); z-index:4;
             width:min(80vw, 46vh); border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,.5); background:#000; }
   #domvid.hidden { display:none; }
+  #domvid.parked { display:block; left:0; top:0; transform:none; width:2px; height:2px;
+                   opacity:0; pointer-events:none; box-shadow:none; }
   #endUI { background:rgba(0,0,0,.55); }
   #lineBtn { background:#06C755; color:#fff; display:inline-block; margin-top:10px; }
   #replayBtn { background:#fff; color:#123620; margin-top:14px; font-size:15px; padding:12px 26px; }
@@ -107,9 +109,22 @@
   document.getElementById('startBtn').addEventListener('click', async () => {
     landing.classList.add('hidden');
     scanHint.classList.remove('hidden');
-    // prime the active video inside the user gesture (unlock for iOS)
     const v = activeVideo();
-    try { v.muted = true; await v.play(); v.pause(); v.currentTime = 0; } catch(e) {}
+    if (IS_IOS) {
+      // Method A: keep the video playing (muted, parked invisibly, looping)
+      // from this user gesture onward, so no fresh play() is needed when the
+      // target is found later -- iOS rejects play() calls made outside a
+      // user gesture once the gesture's activation has expired.
+      v.muted = true;
+      v.loop = true;
+      domvid.classList.remove('hidden');
+      domvid.classList.add('parked');
+      const p = v.play();
+      if (p && p.catch) p.catch(() => {});
+    } else {
+      // prime the texture video inside the user gesture
+      try { v.muted = true; await v.play(); v.pause(); v.currentTime = 0; } catch(e) {}
+    }
     sceneEl.systems['mindar-image-system'].start();
   });
 
@@ -121,9 +136,22 @@
     endUI.classList.add('hidden');
     tapPlay.classList.add('hidden');
     const v = activeVideo();
-    if (IS_IOS) domvid.classList.remove('hidden');
-    if (v.ended) v.currentTime = 0;
-    tryPlay(v);
+    if (IS_IOS) {
+      domvid.classList.remove('parked');
+      domvid.classList.remove('hidden');
+      v.loop = false;
+      if (!v.paused && !v.ended) {
+        // already playing since the start-button gesture: just rewind.
+        // Seeking a playing element needs no new user activation.
+        try { v.currentTime = 0; } catch(e) {}
+      } else {
+        if (v.ended) v.currentTime = 0;
+        tryPlay(v);
+      }
+    } else {
+      if (v.ended) v.currentTime = 0;
+      tryPlay(v);
+    }
     checkFallback(v);
   });
   targetEl.addEventListener('targetLost', () => {
@@ -132,8 +160,15 @@
     lostTimer = setTimeout(() => {
       lostTimer = null;
       const v = activeVideo();
-      v.pause();
-      if (IS_IOS) domvid.classList.add('hidden');
+      if (IS_IOS) {
+        // keep the engine idling: loop parked instead of pausing, so the
+        // next targetFound also needs no fresh play()
+        v.loop = true;
+        try { v.currentTime = 0; } catch(e) {}
+        domvid.classList.add('parked');
+      } else {
+        v.pause();
+      }
       tapPlay.classList.add('hidden');
       if (!v.ended) scanHint.classList.remove('hidden');
     }, 1200);
@@ -143,7 +178,7 @@
     tapPlay.classList.add('hidden');
     const v = activeVideo();
     if (v.ended) v.currentTime = 0;
-    if (IS_IOS) domvid.classList.remove('hidden');
+    if (IS_IOS) { domvid.classList.remove('parked'); domvid.classList.remove('hidden'); v.loop = false; }
     const p = v.play();
     if (p && p.catch) p.catch(() => tryPlay(v));
   });
