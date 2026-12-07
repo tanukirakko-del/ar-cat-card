@@ -22,9 +22,9 @@
   #tapPlay { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); z-index:6;
              background:#06C755; color:#fff; box-shadow:0 4px 18px rgba(0,0,0,.4); }
   #tapPlay.hidden { display:none; }
-  #domvid { position:fixed; left:50%; top:44%; transform:translate(-50%,-50%); z-index:4;
+  #domimg { position:fixed; left:50%; top:44%; transform:translate(-50%,-50%); z-index:4;
             width:min(80vw, 46vh); border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,.5); background:#000; }
-  #domvid.hidden { display:none; }
+  #domimg.hidden { display:none; }
   #endUI { background:rgba(0,0,0,.55); }
   #lineBtn { background:#06C755; color:#fff; display:inline-block; margin-top:10px; }
   #replayBtn { background:#fff; color:#123620; margin-top:14px; font-size:15px; padding:12px 26px; }
@@ -42,7 +42,7 @@
 
 <div id="scanHint" class="hidden">📷 名刺の表（ねこ）にかざしてね</div>
 <button id="tapPlay" class="hidden">▶ 動画を再生する</button>
-<video id="domvid" class="hidden" src="./assets/cat.mp4" preload="auto" playsinline webkit-playsinline muted></video>
+<img id="domimg" class="hidden" src="./assets/cat.webp" alt="">
 
 <div id="endUI" class="overlay hidden">
   <h1>ありがとうございました！</h1>
@@ -72,19 +72,46 @@
   document.getElementById('lineBtn').href = LINE_URL;
 
   // iOS Safari cannot reliably render the WebGL video texture used by the
-  // AR plane, so on iOS the video is shown as a normal DOM <video> overlay
-  // on top of the camera view instead. Tracking (targetFound/Lost) is the same.
+  // AR plane, and it also refuses script-triggered video playback outside a
+  // fresh user gesture (gesture priming and a keep-playing trick both failed
+  // on a real iPhone SE). So on iOS the clip is shown as an animated WebP in
+  // a DOM <img> overlay instead: images have no autoplay policy, so it starts
+  // animating the moment it is shown. Tracking (targetFound/Lost) is the same.
   const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
   const sceneEl = document.getElementById('scene');
   const video = document.getElementById('catvid');   // texture video (non-iOS)
-  const domvid = document.getElementById('domvid');  // overlay video (iOS)
   const landing = document.getElementById('landing');
   const scanHint = document.getElementById('scanHint');
   const endUI = document.getElementById('endUI');
   const tapPlay = document.getElementById('tapPlay');
-  const activeVideo = () => IS_IOS ? domvid : video;
+
+  // iOS WebP overlay helpers. The clip is 10s; an <img> has no 'ended'
+  // event, so the end screen is driven by a timer instead. Restarting the
+  // animation from frame 0 is done by swapping in a clone of the element.
+  let endTimer = null;
+  function restartImg() {
+    const old = document.getElementById('domimg');
+    const clone = old.cloneNode();
+    old.replaceWith(clone);
+    return clone;
+  }
+  function showImg() {
+    const img = restartImg();
+    img.classList.remove('hidden');
+    clearTimeout(endTimer);
+    endTimer = setTimeout(showEndUI, 10500);
+  }
+  function hideImg() {
+    clearTimeout(endTimer);
+    document.getElementById('domimg').classList.add('hidden');
+  }
+  function showEndUI() {
+    document.getElementById('domimg').classList.add('hidden');
+    tapPlay.classList.add('hidden');
+    endUI.classList.remove('hidden');
+  }
 
   if (IS_IOS) {
     document.getElementById('arplane').setAttribute('visible', 'false');
@@ -107,9 +134,10 @@
   document.getElementById('startBtn').addEventListener('click', async () => {
     landing.classList.add('hidden');
     scanHint.classList.remove('hidden');
-    // prime the active video inside the user gesture (unlock for iOS)
-    const v = activeVideo();
-    try { v.muted = true; await v.play(); v.pause(); v.currentTime = 0; } catch(e) {}
+    if (!IS_IOS) {
+      // prime the texture video inside the user gesture
+      try { video.muted = true; await video.play(); video.pause(); video.currentTime = 0; } catch(e) {}
+    }
     sceneEl.systems['mindar-image-system'].start();
   });
 
@@ -120,53 +148,53 @@
     scanHint.classList.add('hidden');
     endUI.classList.add('hidden');
     tapPlay.classList.add('hidden');
-    const v = activeVideo();
-    if (IS_IOS) domvid.classList.remove('hidden');
-    if (v.ended) v.currentTime = 0;
-    tryPlay(v);
-    checkFallback(v);
+    if (IS_IOS) {
+      showImg();
+    } else {
+      if (video.ended) video.currentTime = 0;
+      tryPlay(video);
+      checkFallback(video);
+    }
   });
   targetEl.addEventListener('targetLost', () => {
-    // tracking can flicker for a frame or two; wait a bit before pausing
+    // tracking can flicker for a frame or two; wait a bit before hiding
     if (lostTimer) clearTimeout(lostTimer);
     lostTimer = setTimeout(() => {
       lostTimer = null;
-      const v = activeVideo();
-      v.pause();
-      if (IS_IOS) domvid.classList.add('hidden');
-      tapPlay.classList.add('hidden');
-      if (!v.ended) scanHint.classList.remove('hidden');
+      if (IS_IOS) {
+        hideImg();
+        if (endUI.classList.contains('hidden')) scanHint.classList.remove('hidden');
+      } else {
+        video.pause();
+        tapPlay.classList.add('hidden');
+        if (!video.ended) scanHint.classList.remove('hidden');
+      }
     }, 1200);
   });
 
   tapPlay.addEventListener('click', () => {
     tapPlay.classList.add('hidden');
-    const v = activeVideo();
-    if (v.ended) v.currentTime = 0;
-    if (IS_IOS) domvid.classList.remove('hidden');
-    const p = v.play();
-    if (p && p.catch) p.catch(() => tryPlay(v));
+    if (video.ended) video.currentTime = 0;
+    const p = video.play();
+    if (p && p.catch) p.catch(() => tryPlay(video));
   });
 
   function onEnded(v) {
-    // guard: iOS can fire a spurious 'ended' right at playback start;
+    // guard: a spurious 'ended' can fire right at playback start;
     // only treat it as a real end when the playhead is near the duration
     if (v.duration && v.currentTime < v.duration - 1.5) return;
-    if (IS_IOS) domvid.classList.add('hidden');
     tapPlay.classList.add('hidden');
     endUI.classList.remove('hidden');
   }
-  video.addEventListener('ended', () => { if (!IS_IOS) onEnded(video); });
-  domvid.addEventListener('ended', () => { if (IS_IOS) onEnded(domvid); });
+  video.addEventListener('ended', () => onEnded(video));
 
   document.getElementById('replayBtn').addEventListener('click', () => {
     endUI.classList.add('hidden');
-    const v = activeVideo();
-    v.currentTime = 0;
-    if (IS_IOS) domvid.classList.remove('hidden');
+    if (IS_IOS) { showImg(); return; }
+    video.currentTime = 0;
     // user gesture: playback always allowed here
-    const p = v.play();
-    if (p && p.catch) p.catch(() => tryPlay(v));
+    const p = video.play();
+    if (p && p.catch) p.catch(() => tryPlay(video));
   });
 </script>
 </body>
