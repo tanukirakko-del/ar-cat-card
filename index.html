@@ -149,7 +149,10 @@
     endUI.classList.add('hidden');
     tapPlay.classList.add('hidden');
     if (IS_IOS) {
-      showImg();
+      // Already playing: a flicker of targetFound must not restart the
+      // 10s clip from frame 0 (that was the "played twice" report on
+      // 2026-12-07). Only start when the image is actually hidden.
+      if (document.getElementById('domimg').classList.contains('hidden')) showImg();
     } else {
       if (video.ended) video.currentTime = 0;
       tryPlay(video);
