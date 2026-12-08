@@ -16,6 +16,7 @@
   .overlay p { font-size:14px; line-height:1.7; margin:4px 0; opacity:.92; }
   button, .btn { border:none; border-radius:999px; padding:16px 34px; font-size:18px; font-weight:bold; cursor:pointer; text-decoration:none; }
   #startBtn { background:#06C755; color:#fff; margin-top:18px; }
+  #startBtn:disabled { opacity:.55; }
   #scanHint { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:5;
               background:rgba(0,0,0,.65); color:#fff; padding:10px 18px; border-radius:999px; font-size:14px; white-space:nowrap; }
   #scanHint.hidden { display:none; }
@@ -40,7 +41,7 @@
   <img src="./assets/trigger.jpg" alt="AR名刺の表面">
   <h1>兼松 祐明</h1>
   <p>カメラを許可して、名刺の「表」の<br>ねこにかざしてください。</p>
-  <button id="startBtn">カメラを起動する</button>
+  <button id="startBtn" disabled>読み込み中…</button>
   <p style="font-size:12px; opacity:.7;">動画が終わると LINE ボタンが出ます</p>
 </div>
 
@@ -100,6 +101,7 @@
   const scanHint = document.getElementById('scanHint');
   const endUI = document.getElementById('endUI');
   const tapPlay = document.getElementById('tapPlay');
+  const startBtn = document.getElementById('startBtn');
 
   // iOS WebP overlay helpers. The clip is 10s; an <img> has no 'ended'
   // event, so the end screen is driven by a timer instead. Restarting the
@@ -127,7 +129,22 @@
     endUI.classList.remove('hidden');
   }
 
-  sceneEl.addEventListener('loaded', () => dbg('scene loaded'));
+  // The start button stays disabled until the scene (scripts, target data
+  // and the a-assets video) has fully loaded. Root cause found 2026-12-08:
+  // tapping earlier calls MindAR start() while its ui object does not exist
+  // yet -> TypeError 'this.ui.showLoading' -> camera never starts, green
+  // screen forever. Whether a visit worked was a race between the user's
+  // tap and the load finishing (a warm cache from a failed attempt made
+  // the retry fast enough, which is why clearing site data "fixed" it).
+  function markSceneReady() {
+    if (startBtn.disabled) {
+      startBtn.disabled = false;
+      startBtn.textContent = 'カメラを起動する';
+    }
+    dbg('scene ready');
+  }
+  if (sceneEl.hasLoaded) markSceneReady();
+  sceneEl.addEventListener('loaded', markSceneReady);
   sceneEl.addEventListener('arReady', () => dbg('arReady: camera+tracking up'));
   sceneEl.addEventListener('arError', (e) => {
     const d = (e && e.detail) || {};
@@ -152,10 +169,17 @@
     }, 900);
   }
 
-  document.getElementById('startBtn').addEventListener('click', async () => {
+  startBtn.addEventListener('click', async () => {
     landing.classList.add('hidden');
     scanHint.classList.remove('hidden');
     dbg('start tapped');
+    if (!sceneEl.hasLoaded) {
+      // belt and braces: even if a tap somehow lands early, wait for the
+      // scene instead of crashing inside MindAR start()
+      dbg('waiting for scene load...');
+      await new Promise((res) => sceneEl.addEventListener('loaded', res, { once: true }));
+      dbg('scene load done');
+    }
     if (!IS_IOS) {
       // prime the texture video inside the user gesture
       try { video.muted = true; await video.play(); video.pause(); video.currentTime = 0; } catch(e) {}
