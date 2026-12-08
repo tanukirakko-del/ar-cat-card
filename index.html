@@ -26,10 +26,6 @@
   #domimg { position:fixed; left:50%; top:44%; transform:translate(-50%,-50%); z-index:4;
             width:min(80vw, 46vh); border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,.5); background:#000; }
   #domimg.hidden { display:none; }
-  #dbg { position:fixed; left:8px; top:8px; z-index:50; max-width:86vw; padding:8px 10px;
-         background:rgba(0,0,0,.78); color:#7dff8a; font:11px/1.5 monospace; white-space:pre-wrap;
-         border-radius:8px; pointer-events:none; }
-  #dbg.hidden { display:none; }
   #endUI { background:rgba(0,0,0,.55); }
   #lineBtn { background:#06C755; color:#fff; display:inline-block; margin-top:10px; }
   #replayBtn { background:#fff; color:#123620; margin-top:14px; font-size:15px; padding:12px 26px; }
@@ -48,7 +44,6 @@
 <div id="scanHint" class="hidden">📷 名刺の表（ねこ）にかざしてね</div>
 <button id="tapPlay" class="hidden">▶ 動画を再生する</button>
 <img id="domimg" class="hidden" src="./assets/cat.webp" alt="">
-<div id="dbg" class="hidden"></div>
 
 <div id="endUI" class="overlay hidden">
   <h1>ありがとうございました！</h1>
@@ -77,14 +72,6 @@
   const LINE_URL = "https://line.me/ti/p/3i4ATQizVX";
   document.getElementById('lineBtn').href = LINE_URL;
 
-  // --- temporary diagnostics (added 2026-12-08): show each startup stage
-  // and any error name on screen, to find where iOS camera startup dies ---
-  const dbgEl = document.getElementById('dbg');
-  function dbg(msg) {
-    dbgEl.classList.remove('hidden');
-    dbgEl.textContent += msg + '\n';
-  }
-  window.addEventListener('error', (e) => { dbg('JS error: ' + (e.message || e.type)); });
 
   // iOS Safari cannot reliably render the WebGL video texture used by the
   // AR plane, and it also refuses script-triggered video playback outside a
@@ -141,15 +128,9 @@
       startBtn.disabled = false;
       startBtn.textContent = 'カメラを起動する';
     }
-    dbg('scene ready');
   }
   if (sceneEl.hasLoaded) markSceneReady();
   sceneEl.addEventListener('loaded', markSceneReady);
-  sceneEl.addEventListener('arReady', () => dbg('arReady: camera+tracking up'));
-  sceneEl.addEventListener('arError', (e) => {
-    const d = (e && e.detail) || {};
-    dbg('arError: ' + (d.error || d.message || 'no detail'));
-  });
 
   if (IS_IOS) {
     document.getElementById('arplane').setAttribute('visible', 'false');
@@ -172,40 +153,21 @@
   startBtn.addEventListener('click', async () => {
     landing.classList.add('hidden');
     scanHint.classList.remove('hidden');
-    dbg('start tapped');
     if (!sceneEl.hasLoaded) {
       // belt and braces: even if a tap somehow lands early, wait for the
       // scene instead of crashing inside MindAR start()
-      dbg('waiting for scene load...');
       await new Promise((res) => sceneEl.addEventListener('loaded', res, { once: true }));
-      dbg('scene load done');
     }
     if (!IS_IOS) {
       // prime the texture video inside the user gesture
       try { video.muted = true; await video.play(); video.pause(); video.currentTime = 0; } catch(e) {}
     }
-    // probe raw camera access first, so a failure names itself before
-    // MindAR's own pipeline gets a chance to swallow it
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-      dbg('getUserMedia probe: OK');
-      stream.getTracks().forEach((tr) => tr.stop());
-    } catch (err) {
-      dbg('getUserMedia probe FAILED: ' + err.name + ': ' + err.message);
-    }
-    try {
-      const r = sceneEl.systems['mindar-image-system'].start();
-      if (r && r.catch) r.catch((err) => dbg('MindAR start rejected: ' + (err && err.name) + ': ' + (err && err.message)));
-      dbg('MindAR start() called');
-    } catch (err) {
-      dbg('MindAR start threw: ' + err.name + ': ' + err.message);
-    }
+    sceneEl.systems['mindar-image-system'].start();
   });
 
   let lostTimer = null;
   const targetEl = document.getElementById('target');
   targetEl.addEventListener('targetFound', () => {
-    dbg('targetFound');
     if (lostTimer) { clearTimeout(lostTimer); lostTimer = null; }
     scanHint.classList.add('hidden');
     endUI.classList.add('hidden');
